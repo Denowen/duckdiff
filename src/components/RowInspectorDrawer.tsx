@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X, KeyRound } from 'lucide-react';
 import type { ColumnProfileDiff, DiffRow } from '../engine/types.ts';
+import { ROW_INDEX_KEY } from '../engine/sqlBuilder.ts';
 
 interface RowInspectorDrawerProps {
   row: DiffRow | null;
@@ -89,7 +90,7 @@ export function RowInspectorDrawer({
                   className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-data text-xs font-semibold text-ink"
                 >
                   <KeyRound className="h-3 w-3 text-amber-500" />
-                  <span className="text-ink-subtle">{k}:</span>
+                  <span className="text-ink-subtle">{k === ROW_INDEX_KEY ? 'Row #' : `${k}:`}</span>
                   <span>{row.keyValues[k] ?? 'NULL'}</span>
                 </span>
               ))}

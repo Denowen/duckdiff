@@ -11,6 +11,14 @@ Compare two datasets directly in your browser with **zero uploads**, **zero back
 **Live Demo:** [https://denowen.github.io/duckdiff/](https://denowen.github.io/duckdiff/)  
 Click **Try 10K-Row Demo** on load to generate and compare a real cross-format `orders_yesterday.csv` vs `orders_today.parquet` snapshot in ~1 second.
 
+## Screenshots
+
+### Schema & Profile Drift Detection
+![duckdiff Schema and Profile view showing data type shift, removed column, NULL rate spike, and distribution metrics](./docs/screenshots/schema-profile.png)
+
+### Row & Cell-Level Diff Grid (with Numeric Tolerance)
+![duckdiff Row and Cell Diff virtualized grid highlighting changed cells and numeric tolerance](./docs/screenshots/row-diff.png)
+
 ---
 
 ## Why duckdiff?
@@ -33,7 +41,7 @@ After an ETL run, dbt model change, or API migration, engineers usually ask the 
 ## Key Features
 
 - **Cross-Format Engine:** Drag and drop any combination of `.csv`, `.tsv`, `.parquet` (`.pq`), `.jsonl` (`.ndjson`), or `.json` — including `old.csv` directly against `new.parquet`.
-- **Automatic Primary Key Detection:** Ranks shared columns by exact uniqueness and non-null ratios, with full support for **composite keys** and deterministic duplicate-key tie-breaking (no Cartesian explosions).
+- **Automatic Primary, Composite & Positional Keys:** Ranks shared columns by exact uniqueness and non-null ratios, supports **composite keys** (`NULL`-safe joins with deterministic duplicate-key tie-breaking), and includes a **Row Index (`#`) positional mode** for keyless files.
 - **Schema & Distribution Profiler:** Flags added/removed columns, data type shifts (e.g. `BIGINT → VARCHAR`), NULL rate spikes (`≥ 5pp`), approximate cardinality deltas, and numeric `min / p50 / avg / max` shifts.
 - **High-Speed Virtualized Diff Grid:** Filter by status (`Added`, `Removed`, `Modified`, `Unchanged`), jump directly to rows where a specific column changed, toggle changed-columns-only view, or write a custom SQL `WHERE` clause (e.g. `order_total > 250 AND region = 'EU'`).
 - **Numeric Tolerance Threshold:** Ignore floating-point rounding noise with one click (`Exact`, `0.001`, `0.01`, `0.1`, or custom tolerance).
@@ -93,7 +101,7 @@ pnpm dev
 
 ## Roadmap
 
-- [x] **v0.1:** Local-first CSV/TSV/Parquet/JSONL cross-format diff, schema & NULL profiler, primary & composite keys, numeric tolerance, custom SQL `WHERE` filter, CSV / ZSTD Parquet / PR Markdown export, 10K-row demo generator.
+- [x] **v0.1.0:** Local-first CSV/TSV/Parquet/JSONL cross-format diff, schema & NULL profiler, primary / composite / positional (`#`) keys, numeric tolerance, custom SQL `WHERE` filter, CSV / ZSTD Parquet / PR Markdown export, 10K-row demo generator.
 - [ ] **v0.5:** Saved diff profiles & presets, Excel (`.xlsx`) import support, multi-column distribution histograms.
 - [ ] **v1.0:** Installable offline PWA + `npx duckdiff old.parquet new.parquet --key id` CLI & GitHub Action for CI golden-dataset regression checks.
 
@@ -101,7 +109,7 @@ pnpm dev
 
 ## Contributing
 
-Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
+Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) and our [Security Policy](./SECURITY.md) before opening a pull request or reporting an issue.
 
 ## License
 

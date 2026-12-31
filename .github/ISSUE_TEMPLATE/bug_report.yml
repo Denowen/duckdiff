@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a bug or edge case in duckdiff
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Privacy reminder:** never attach private or confidential datasets — use synthetic sample rows instead.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear summary of the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Load baseline file (format, approx rows/cols)
+        2. Load target file (format, approx rows/cols)
+        3. Select key / tolerance / filter
+        4. Observe error or unexpected output
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Browser & Environment
+      placeholder: e.g. Chrome 131 on Windows 11, or Firefox 133 on macOS
+    validations:
+      required: false
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Console error / logs (if any)
+      render: text
+    validations:
+      required: false

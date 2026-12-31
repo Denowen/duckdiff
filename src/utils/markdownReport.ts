@@ -6,6 +6,7 @@ import type {
   SchemaAlert,
 } from '../engine/types.ts';
 import { formatCompactNumber } from '../engine/arrowUtils.ts';
+import { ROW_INDEX_KEY } from '../engine/sqlBuilder.ts';
 import { formatNumber } from './fileFormat.ts';
 
 export interface MarkdownReportInput {
@@ -57,7 +58,8 @@ export function generateMarkdownReport(input: MarkdownReportInput): string {
   lines.push(
     `| Target (New) | \`${newMeta.name}\` (${newMeta.format.toUpperCase()}, ${formatNumber(summary.totalNew)} rows, ${newMeta.columnCount} cols) |`,
   );
-  lines.push(`| Key Column(s) | ${summary.keyColumns.map((k) => `\`${k}\``).join(', ')} |`);
+  const formatKeyName = (k: string) => (k === ROW_INDEX_KEY ? 'Row Index (#)' : `\`${k}\``);
+  lines.push(`| Key Column(s) | ${summary.keyColumns.map(formatKeyName).join(', ')} |`);
   lines.push(`| Numeric Tolerance | \`${summary.numericTolerance}\` |`);
   if (summary.sampleMode) {
     lines.push('| Mode | Sampled (first 100,000 rows per file) |');
@@ -116,7 +118,9 @@ export function generateMarkdownReport(input: MarkdownReportInput): string {
   if (preview.length > 0) {
     lines.push(`### Sample Changed Rows (first ${preview.length})`);
     lines.push('');
-    const keyHeader = summary.keyColumns.join(' / ');
+    const keyHeader = summary.keyColumns
+      .map((k) => (k === ROW_INDEX_KEY ? '#' : k))
+      .join(' / ');
     lines.push(`| Status | ${keyHeader} | Changes |`);
     lines.push('| :--- | :--- | :--- |');
     for (const row of preview) {

@@ -1,6 +1,13 @@
 import { isNumericDuckDBType } from './arrowUtils.ts';
 import type { ColumnSchema, DiffQueryOptions, FileFormat } from './types.ts';
 
+export const ROW_INDEX_KEY = '__row_index__';
+export const CHANGED_COLS_DELIM = '\x1f';
+
+export function isPositionalKey(keyColumns: string[]): boolean {
+  return keyColumns.length === 1 && keyColumns[0] === ROW_INDEX_KEY;
+}
+
 export function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`;
 }
@@ -59,12 +66,15 @@ export function canCompareDirectly(oldType: string, newType: string): boolean {
 }
 
 export function buildJoinCondition(keys: SharedKeySpec[]): string {
+  if (keys.length === 1 && keys[0]?.name === ROW_INDEX_KEY) {
+    return `o.${quoteIdent(ROW_INDEX_KEY)} = n.${quoteIdent(ROW_INDEX_KEY)}`;
+  }
   const parts = keys.map((key) => {
     const q = quoteIdent(key.name);
     if (canCompareDirectly(key.oldType, key.newType)) {
-      return `o.${q} = n.${q}`;
+      return `o.${q} IS NOT DISTINCT FROM n.${q}`;
     }
-    return `CAST(o.${q} AS VARCHAR) = CAST(n.${q} AS VARCHAR)`;
+    return `CAST(o.${q} AS VARCHAR) IS NOT DISTINCT FROM CAST(n.${q} AS VARCHAR)`;
   });
   // Tie-break duplicate keys so FULL OUTER JOIN never explodes combinatorially.
   parts.push('o.__dd_dup_idx = n.__dd_dup_idx');
@@ -118,18 +128,21 @@ export interface BuiltDiffSql {
 
 export function buildDiffTablesSql(params: BuildDiffSqlParams): BuiltDiffSql {
   const { oldSchema, newSchema, keyColumns, numericTolerance } = params;
+  const positional = isPositionalKey(keyColumns);
   const oldMap = new Map(oldSchema.map((c) => [c.name, c.type]));
   const newMap = new Map(newSchema.map((c) => [c.name, c.type]));
-  const keySet = new Set(keyColumns);
+  const keySet = new Set(positional ? [] : keyColumns);
 
-  const keySpecs: SharedKeySpec[] = keyColumns.map((name) => {
-    const oldType = oldMap.get(name);
-    const newType = newMap.get(name);
-    if (!oldType || !newType) {
-      throw new Error(`Key column "${name}" must exist in both datasets.`);
-    }
-    return { name, oldType, newType };
-  });
+  const keySpecs: SharedKeySpec[] = positional
+    ? [{ name: ROW_INDEX_KEY, oldType: 'BIGINT', newType: 'BIGINT' }]
+    : keyColumns.map((name) => {
+        const oldType = oldMap.get(name);
+        const newType = newMap.get(name);
+        if (!oldType || !newType) {
+          throw new Error(`Key column "${name}" must exist in both datasets.`);
+        }
+        return { name, oldType, newType };
+      });
 
   const sharedNonKeyColumns: SharedKeySpec[] = [];
   const allNonKeyColumns: DiffColumnSpec[] = [];
@@ -147,9 +160,9 @@ export function buildDiffTablesSql(params: BuildDiffSqlParams): BuiltDiffSql {
     allNonKeyColumns.push({ name: col.name, oldType: null, newType: col.type });
   }
 
-  const partitionExprs = keyColumns.map((k) => quoteIdent(k)).join(', ');
-  const keyPresentExpr = keyColumns.map((k) => `o.${quoteIdent(k)} IS NULL`).join(' AND ');
-  const keyPresentNewExpr = keyColumns.map((k) => `n.${quoteIdent(k)} IS NULL`).join(' AND ');
+  const partitionExprs = positional
+    ? ''
+    : keyColumns.map((k) => quoteIdent(k)).join(', ');
 
   const diffConditions = sharedNonKeyColumns.map((col) => ({
     name: col.name,
@@ -159,11 +172,12 @@ export function buildDiffTablesSql(params: BuildDiffSqlParams): BuiltDiffSql {
   const anyChangedExpr =
     diffConditions.length > 0 ? diffConditions.map((d) => d.cond).join(' OR ') : 'FALSE';
 
+  // Use ASCII unit separator chr(31) so column names containing commas never break splitting.
   const changedColsExpr =
     diffConditions.length > 0
       ? `array_to_string(list_filter([${diffConditions
           .map((d) => `CASE WHEN ${d.cond} THEN ${quoteLiteral(d.name)} ELSE NULL END`)
-          .join(', ')}], x -> x IS NOT NULL), ',')`
+          .join(', ')}], x -> x IS NOT NULL), chr(31))`
       : `''`;
 
   const statusExpr = `CASE
@@ -204,19 +218,20 @@ export function buildDiffTablesSql(params: BuildDiffSqlParams): BuiltDiffSql {
     ...nonKeySelects,
   ];
 
-  // Note: handle NULL key values carefully by using __dd_present instead of checking key IS NULL.
-  const unusedCheck = keyPresentExpr && keyPresentNewExpr ? '' : '';
-  void unusedCheck;
+  const oKeyedSql = positional
+    ? `SELECT *, 1 AS __dd_present, ROW_NUMBER() OVER () AS ${quoteIdent(ROW_INDEX_KEY)}, 1 AS __dd_dup_idx FROM old_data`
+    : `SELECT *, 1 AS __dd_present, ROW_NUMBER() OVER (PARTITION BY ${partitionExprs}) AS __dd_dup_idx FROM old_data`;
+  const nKeyedSql = positional
+    ? `SELECT *, 1 AS __dd_present, ROW_NUMBER() OVER () AS ${quoteIdent(ROW_INDEX_KEY)}, 1 AS __dd_dup_idx FROM new_data`
+    : `SELECT *, 1 AS __dd_present, ROW_NUMBER() OVER (PARTITION BY ${partitionExprs}) AS __dd_dup_idx FROM new_data`;
 
   const createDiffAllViewSql = `
 CREATE OR REPLACE TEMP VIEW diff_all AS
 WITH o_keyed AS (
-  SELECT *, 1 AS __dd_present, ROW_NUMBER() OVER (PARTITION BY ${partitionExprs}) AS __dd_dup_idx
-  FROM old_data
+  ${oKeyedSql}
 ),
 n_keyed AS (
-  SELECT *, 1 AS __dd_present, ROW_NUMBER() OVER (PARTITION BY ${partitionExprs}) AS __dd_dup_idx
-  FROM new_data
+  ${nKeyedSql}
 )
 SELECT
   ${allSelects.join(',\n  ')}
@@ -288,7 +303,7 @@ export function buildDiffWhereClauses(options: Pick<DiffQueryOptions, 'statusFil
 
   if (options.changedColumnFilter) {
     const colEsc = quoteLiteral(options.changedColumnFilter);
-    clauses.push(`list_contains(string_split("__changed_cols", ','), ${colEsc})`);
+    clauses.push(`list_contains(string_split("__changed_cols", chr(31)), ${colEsc})`);
   }
 
   const custom = options.customWhereSql.trim();
@@ -303,6 +318,8 @@ export function buildExportSql(
   outputPath: string,
   format: 'csv' | 'parquet',
   options: Pick<DiffQueryOptions, 'statusFilter' | 'changedColumnFilter' | 'customWhereSql'>,
+  keyColumns: string[],
+  nonKeyColumns: string[],
 ): string {
   const clauses = buildDiffWhereClauses(options);
   const whereSql = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
@@ -312,8 +329,19 @@ export function buildExportSql(
       : 'diff_changes';
   const outLit = quoteLiteral(outputPath);
 
+  const exportCols = [
+    '"__diff_status"',
+    `replace("__changed_cols", chr(31), ', ') AS "__changed_cols"`,
+    ...keyColumns.map((k) => quoteIdent(k)),
+    ...nonKeyColumns.flatMap((col) => [
+      quoteIdent(oldColAlias(col)),
+      quoteIdent(newColAlias(col)),
+    ]),
+  ];
+  const selectSql = `SELECT ${exportCols.join(', ')} FROM ${source}${whereSql}`;
+
   if (format === 'parquet') {
-    return `COPY (SELECT * FROM ${source}${whereSql}) TO ${outLit} (FORMAT PARQUET, COMPRESSION ZSTD)`;
+    return `COPY (${selectSql}) TO ${outLit} (FORMAT PARQUET, COMPRESSION ZSTD)`;
   }
-  return `COPY (SELECT * FROM ${source}${whereSql}) TO ${outLit} (HEADER, DELIMITER ',')`;
+  return `COPY (${selectSql}) TO ${outLit} (HEADER, DELIMITER ',')`;
 }

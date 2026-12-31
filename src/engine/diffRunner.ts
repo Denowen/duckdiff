@@ -13,6 +13,8 @@ import {
   buildDiffWhereClauses,
   buildExportSql,
   buildReadFileSql,
+  CHANGED_COLS_DELIM,
+  isPositionalKey,
   newColAlias,
   oldColAlias,
   quoteIdent,
@@ -209,44 +211,56 @@ export class DiffRunner {
     await conn.query(built.createDiffChangesTableSql);
     await conn.query(built.createFilterViewSql);
 
-    const keyGroupExpr = keyColumns.map((k) => quoteIdent(k)).join(', ');
+    const positional = isPositionalKey(keyColumns);
 
-    const [summaryRes, dupOldRes, dupNewRes] = await Promise.all([
-      conn.query(`
-        SELECT
-          SUM(CASE WHEN "__diff_status" = 'added' THEN 1 ELSE 0 END) AS added_cnt,
-          SUM(CASE WHEN "__diff_status" = 'removed' THEN 1 ELSE 0 END) AS removed_cnt,
-          SUM(CASE WHEN "__diff_status" = 'modified' THEN 1 ELSE 0 END) AS modified_cnt,
-          SUM(CASE WHEN "__diff_status" = 'unchanged' THEN 1 ELSE 0 END) AS unchanged_cnt
-        FROM diff_all
-      `),
-      conn.query(`
-        SELECT COALESCE(SUM(cnt - 1), 0) AS dup_cnt
-        FROM (SELECT COUNT(*) AS cnt FROM old_data GROUP BY ${keyGroupExpr} HAVING COUNT(*) > 1)
-      `),
-      conn.query(`
-        SELECT COALESCE(SUM(cnt - 1), 0) AS dup_cnt
-        FROM (SELECT COUNT(*) AS cnt FROM new_data GROUP BY ${keyGroupExpr} HAVING COUNT(*) > 1)
-      `),
-    ]);
+    const summaryQuery = conn.query(`
+      SELECT
+        SUM(CASE WHEN "__diff_status" = 'added' THEN 1 ELSE 0 END) AS added_cnt,
+        SUM(CASE WHEN "__diff_status" = 'removed' THEN 1 ELSE 0 END) AS removed_cnt,
+        SUM(CASE WHEN "__diff_status" = 'modified' THEN 1 ELSE 0 END) AS modified_cnt,
+        SUM(CASE WHEN "__diff_status" = 'unchanged' THEN 1 ELSE 0 END) AS unchanged_cnt
+      FROM diff_all
+    `);
+
+    let duplicateKeysOld = 0;
+    let duplicateKeysNew = 0;
+    let summaryRes;
+
+    if (positional) {
+      summaryRes = await summaryQuery;
+    } else {
+      const keyGroupExpr = keyColumns.map((k) => quoteIdent(k)).join(', ');
+      const [sRes, dupOldRes, dupNewRes] = await Promise.all([
+        summaryQuery,
+        conn.query(`
+          SELECT COALESCE(SUM(cnt - 1), 0) AS dup_cnt
+          FROM (SELECT COUNT(*) AS cnt FROM old_data GROUP BY ${keyGroupExpr} HAVING COUNT(*) > 1)
+        `),
+        conn.query(`
+          SELECT COALESCE(SUM(cnt - 1), 0) AS dup_cnt
+          FROM (SELECT COUNT(*) AS cnt FROM new_data GROUP BY ${keyGroupExpr} HAVING COUNT(*) > 1)
+        `),
+      ]);
+      summaryRes = sRes;
+      duplicateKeysOld = Math.round(
+        parseOptionalNumber(tableToRecords(dupOldRes)[0]?.dup_cnt) ?? 0,
+      );
+      duplicateKeysNew = Math.round(
+        parseOptionalNumber(tableToRecords(dupNewRes)[0]?.dup_cnt) ?? 0,
+      );
+    }
 
     const summaryRow = tableToRecords(summaryRes)[0] ?? {};
     const addedCount = Math.round(parseOptionalNumber(summaryRow.added_cnt) ?? 0);
     const removedCount = Math.round(parseOptionalNumber(summaryRow.removed_cnt) ?? 0);
     const modifiedCount = Math.round(parseOptionalNumber(summaryRow.modified_cnt) ?? 0);
     const unchangedCount = Math.round(parseOptionalNumber(summaryRow.unchanged_cnt) ?? 0);
-    const duplicateKeysOld = Math.round(
-      parseOptionalNumber(tableToRecords(dupOldRes)[0]?.dup_cnt) ?? 0,
-    );
-    const duplicateKeysNew = Math.round(
-      parseOptionalNumber(tableToRecords(dupNewRes)[0]?.dup_cnt) ?? 0,
-    );
 
     const changedCellCounts: Record<string, number> = {};
     if (this.lastSharedNonKeyColumns.length > 0 && modifiedCount > 0) {
       const colSumExprs = this.lastSharedNonKeyColumns.map((col, idx) => {
         const colLit = quoteLiteral(col);
-        return `SUM(CASE WHEN list_contains(string_split("__changed_cols", ','), ${colLit}) THEN 1 ELSE 0 END) AS c_${idx}`;
+        return `SUM(CASE WHEN list_contains(string_split("__changed_cols", chr(31)), ${colLit}) THEN 1 ELSE 0 END) AS c_${idx}`;
       });
       const cellRes = await conn.query(`
         SELECT ${colSumExprs.join(', ')}
@@ -336,8 +350,7 @@ export class DiffRunner {
         const status = (String(raw.__diff_status ?? 'unchanged') as DiffStatus);
         const changedColsRaw = formatCellValue(raw.__changed_cols) ?? '';
         const changedCols = changedColsRaw
-          .split(',')
-          .map((s) => s.trim())
+          .split(CHANGED_COLS_DELIM)
           .filter(Boolean);
 
         const keyValues: Record<string, string | null> = {};
@@ -375,13 +388,20 @@ export class DiffRunner {
   async exportDiff(
     format: 'csv' | 'parquet',
     options: Pick<DiffQueryOptions, 'statusFilter' | 'changedColumnFilter' | 'customWhereSql'>,
+    keyColumns: string[],
   ): Promise<Blob> {
     const { db, conn } = await getDuckDB();
     const ext = format === 'parquet' ? 'parquet' : 'csv';
     const exportPath = `duckdiff_export_${Date.now()}.${ext}`;
 
     try {
-      const sql = buildExportSql(exportPath, format, options);
+      const sql = buildExportSql(
+        exportPath,
+        format,
+        options,
+        keyColumns,
+        this.lastNonKeyColumns,
+      );
       await conn.query(sql);
       const buffer = await db.copyFileToBuffer(exportPath);
       const safeBytes = new Uint8Array(buffer.byteLength);

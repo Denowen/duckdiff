@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ChevronLeft,
@@ -16,6 +16,7 @@ import type {
   DiffSummary,
   StatusFilter,
 } from '../engine/types.ts';
+import { ROW_INDEX_KEY } from '../engine/sqlBuilder.ts';
 import { formatNumber } from '../utils/fileFormat.ts';
 
 interface RowDiffTabProps {
@@ -102,6 +103,10 @@ export function RowDiffTab({
   const [changedColsOnly, setChangedColsOnly] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    setWhereDraft(customWhereSql);
+  }, [customWhereSql]);
+
   const keySet = useMemo(() => new Set(keyColumns), [keyColumns]);
   const nonKeyProfiles = useMemo(
     () => profileDiffs.filter((p) => !keySet.has(p.name)),
@@ -129,9 +134,13 @@ export function RowDiffTab({
   const colWidth = (name: string) => (changedColumnFilter === name ? 230 : 185);
   const statusColWidth = 52;
   const keyColWidth = 140;
+  const keyTotalWidth = keyColumns.reduce(
+    (sum, k) => sum + (k === ROW_INDEX_KEY ? 84 : keyColWidth),
+    0,
+  );
   const totalGridWidth =
     statusColWidth +
-    keyColumns.length * keyColWidth +
+    keyTotalWidth +
     visibleDataCols.reduce((sum, col) => sum + colWidth(col), 0);
 
   const rowVirtualizer = useVirtualizer({
@@ -275,17 +284,26 @@ export function RowDiffTab({
               >
                 Diff
               </div>
-              {keyColumns.map((k) => (
-                <div
-                  key={k}
-                  style={{ width: keyColWidth }}
-                  className="flex shrink-0 items-center gap-1 truncate border-r border-line bg-amber-500/[0.06] px-3 py-2.5 font-data text-ink"
-                  title={k}
-                >
-                  <span className="text-[10px] text-amber-500">PK</span>
-                  <span className="truncate">{k}</span>
-                </div>
-              ))}
+              {keyColumns.map((k) => {
+                const isRowIdx = k === ROW_INDEX_KEY;
+                return (
+                  <div
+                    key={k}
+                    style={{ width: isRowIdx ? 84 : keyColWidth }}
+                    className="flex shrink-0 items-center gap-1 truncate border-r border-line bg-amber-500/[0.06] px-3 py-2.5 font-data text-ink"
+                    title={isRowIdx ? 'Row Index (positional)' : k}
+                  >
+                    {isRowIdx ? (
+                      <span className="text-amber-500">#</span>
+                    ) : (
+                      <>
+                        <span className="text-[10px] text-amber-500">PK</span>
+                        <span className="truncate">{k}</span>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
               {visibleDataCols.map((col) => {
                 const prof = colTypeMap.get(col);
                 return (
@@ -369,15 +387,18 @@ export function RowDiffTab({
                         {style.symbol}
                       </div>
 
-                      {keyColumns.map((k) => (
-                        <div
-                          key={k}
-                          style={{ width: keyColWidth }}
-                          className="flex shrink-0 items-center truncate border-r border-line bg-panel-alt/25 px-3 font-data font-medium text-ink"
-                        >
-                          {renderValue(row.keyValues[k])}
-                        </div>
-                      ))}
+                      {keyColumns.map((k) => {
+                        const isRowIdx = k === ROW_INDEX_KEY;
+                        return (
+                          <div
+                            key={k}
+                            style={{ width: isRowIdx ? 84 : keyColWidth }}
+                            className="flex shrink-0 items-center truncate border-r border-line bg-panel-alt/25 px-3 font-data font-medium text-ink"
+                          >
+                            {renderValue(row.keyValues[k])}
+                          </div>
+                        );
+                      })}
 
                       {visibleDataCols.map((col) => {
                         const isChanged = row.status === 'modified' && changedSet.has(col);

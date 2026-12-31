@@ -17,6 +17,7 @@ import { RowDiffTab } from './components/RowDiffTab.tsx';
 import { RowInspectorDrawer } from './components/RowInspectorDrawer.tsx';
 import { MarkdownReportTab } from './components/MarkdownReportTab.tsx';
 import { diffRunner } from './engine/diffRunner.ts';
+import { ROW_INDEX_KEY } from './engine/sqlBuilder.ts';
 import type {
   ColumnProfileDiff,
   DiffRow,
@@ -351,11 +352,15 @@ export default function App() {
       setIsExporting(true);
       setError(null);
       try {
-        const blob = await diffRunner.exportDiff(format, {
-          statusFilter,
-          changedColumnFilter,
-          customWhereSql,
-        });
+        const blob = await diffRunner.exportDiff(
+          format,
+          {
+            statusFilter,
+            changedColumnFilter,
+            customWhereSql,
+          },
+          selectedKeys,
+        );
         downloadBlob(blob, `duckdiff-export.${format}`);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -363,7 +368,7 @@ export default function App() {
         setIsExporting(false);
       }
     },
-    [summary, statusFilter, changedColumnFilter, customWhereSql],
+    [summary, statusFilter, changedColumnFilter, customWhereSql, selectedKeys],
   );
 
   const isBusy = isLoadingFiles || isRunningDiff;
@@ -522,7 +527,31 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'rows' && summary && (
+            {activeTab === 'rows' && selectedKeys.length === 0 && (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-panel px-6 py-14 text-center">
+                <GitCompareArrows className="h-8 w-8 text-amber-500" />
+                <h2 className="mt-3 text-sm font-semibold text-ink">
+                  No common columns found to join rows
+                </h2>
+                <p className="mt-1.5 max-w-md text-xs leading-relaxed text-ink-subtle">
+                  Baseline and Target do not share any column names. You can inspect schema
+                  differences in <span className="font-medium text-ink">Schema &amp; Profile</span>,
+                  or compare rows by line number.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedKeys([ROW_INDEX_KEY]);
+                    setPage(1);
+                  }}
+                  className="mt-4 cursor-pointer rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400"
+                >
+                  Compare by Row Index (#)
+                </button>
+              </div>
+            )}
+
+            {activeTab === 'rows' && summary && selectedKeys.length > 0 && (
               <RowDiffTab
                 summary={summary}
                 profileDiffs={profileDiffs}
