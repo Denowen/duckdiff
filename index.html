@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>duckdiff — Local-First CSV &amp; Parquet Diff + Schema Profiler</title>
+    <meta
+      name="description"
+      content="Compare two CSV, TSV, Parquet, or JSONL files 100% locally in your browser using DuckDB-Wasm. Detect schema drift, NULL spikes, and cell-level row diffs with zero uploads."
+    />
+    <meta property="og:title" content="duckdiff — Local-First CSV &amp; Parquet Diff" />
+    <meta
+      property="og:description"
+      content="Zero-upload browser diff tool and schema profiler powered by DuckDB-Wasm. Cross-format CSV vs Parquet comparisons, numeric tolerance, and PR-ready Markdown exports."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#0b0f17" />
+  </head>
+  <body class="bg-surface text-ink antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
